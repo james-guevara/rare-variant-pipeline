@@ -2,3 +2,5 @@ consequence	rank
 stop_gained	4
 missense_variant	11
 synonymous_variant	20
+intron_variant	21
+downstream_gene_variant	25

@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Apply Ensembl VEP's default --pick_allele hierarchy to fastVEP CSQ rows."""
+"""Pick one consequence per fastVEP allele record, per gene first.
+
+Within each gene, Ensembl VEP's default --pick_allele hierarchy chooses the transcript (MANE Select, MANE Plus
+Clinical, canonical, APPRIS, TSL, biotype, CCDS, consequence rank, length). Across genes, the most severe of those
+per-gene picks wins, with the same hierarchy as tie-break. Picking across all transcripts at once let a neighbouring
+gene's up/downstream consequence (better APPRIS/TSL) hide a coding consequence, e.g. POGZ C-terminal variants
+reported as PSMB4 downstream_gene_variant.
+"""
 
 import argparse
 import csv
@@ -86,10 +93,6 @@ def integer(value, default):
 def picker_key(row, priority, ranks):
     transcript = bare_transcript(row.get("Feature", ""))
     meta = priority.get(transcript, {})
-    consequence_rank = min(
-        (ranks.get(term, 1000) for term in row.get("Consequence", "").split("&")),
-        default=1000,
-    )
     return (
         0 if integer(meta.get("mane_select"), 0) else 1,
         0 if integer(meta.get("mane_plus_clinical"), 0) else 1,
@@ -98,11 +101,25 @@ def picker_key(row, priority, ranks):
         integer(meta.get("tsl"), 100),
         0 if integer(meta.get("protein_coding"), 0) else 1,
         0 if integer(meta.get("ccds"), 0) else 1,
-        consequence_rank,
+        consequence_rank(row, ranks),
         integer(meta.get("length"), 0),
         integer(meta.get("ensembl"), 1),
         integer(meta.get("refseq"), 1),
     )
+
+
+def consequence_rank(row, ranks):
+    return min((ranks.get(term, 1000) for term in row.get("Consequence", "").split("&")), default=1000)
+
+
+def pick_record(rows, priority, ranks):
+    """Return (selected row, per-gene picks in first-seen gene order)."""
+    by_gene = {}
+    for row in rows:
+        by_gene.setdefault(row.get("Gene", ""), []).append(row)
+    per_gene = [min(group, key=lambda r: picker_key(r, priority, ranks)) for group in by_gene.values()]
+    selected = min(per_gene, key=lambda r: (consequence_rank(r, ranks), picker_key(r, priority, ranks)))
+    return selected, per_gene
 
 
 def consequence_terms(row):
@@ -134,6 +151,11 @@ def main():
         help=("Audit-only table of alternate-transcript LoF consequences for "
               "alleles whose picked consequence is missense"),
     )
+    parser.add_argument(
+        "--by-gene-output",
+        type=Path,
+        help="Optional table with one picked row per allele record and gene",
+    )
     parser.add_argument("--vep-oracle", type=Path)
     args = parser.parse_args()
 
@@ -161,6 +183,7 @@ def main():
         args.alternate_lof_output.open("w", newline="")
         if args.alternate_lof_output else None
     )
+    by_gene_handle = args.by_gene_output.open("w", newline="") if args.by_gene_output else None
     with args.output.open("w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields, delimiter="\t", lineterminator="\n")
         writer.writeheader()
@@ -172,9 +195,16 @@ def main():
                 delimiter="\t", lineterminator="\n",
             )
             alternate_writer.writeheader()
+        by_gene_writer = None
+        if by_gene_handle:
+            by_gene_writer = csv.DictWriter(by_gene_handle, fieldnames=fields, delimiter="\t", lineterminator="\n")
+            by_gene_writer.writeheader()
         for record_id, rows in iter_csq_records(args.fastvep):
-            row = min(rows, key=lambda candidate: picker_key(candidate, priority, ranks))
+            row, per_gene = pick_record(rows, priority, ranks)
             writer.writerow({field: row.get(field, "") for field in fields})
+            if by_gene_writer:
+                for gene_row in per_gene:
+                    by_gene_writer.writerow({field: gene_row.get(field, "") for field in fields})
             record_count += 1
             if alternate_writer:
                 for alternate in alternate_lof_rows(rows, row):
@@ -191,6 +221,8 @@ def main():
 
     if alternate_handle:
         alternate_handle.close()
+    if by_gene_handle:
+        by_gene_handle.close()
     print("records={:,}".format(record_count))
     if args.alternate_lof_output:
         print("alternate_lof_rows={:,}".format(alternate_lof_count))
