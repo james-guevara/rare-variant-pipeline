@@ -27,7 +27,7 @@ def resources(tmp_path):
     ann, lof = tmp_path/'annotation', tmp_path/'loftee'
     ann.mkdir(); lof.mkdir()
     names = [res.FASTA, res.FASTA+'.fai', 'vep115.transcript-priority.tsv', 'vep115.consequence-ranks.tsv']
-    for chrom in ['chr21', 'chr22']:
+    for chrom in ['chr21', 'chr22', 'chrX', 'chrY']:
         names += [f'Homo_sapiens.GRCh38.115.{chrom}.gff3', f'Homo_sapiens.GRCh38.115.{chrom}.gff3.fastvep.cache']
     for name in names:
         (ann/name).write_text('synthetic resource\n')
@@ -64,6 +64,18 @@ def test_lock_requires_exact_images_and_newer_cache(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match='cache must be newer'):
         res.build(ann, lof, ['22'], fast, lof_sif)
     assert cache.stat().st_mtime_ns == ns  # no repair/mutation
+
+
+def test_lock_accepts_explicit_rebuilt_fastvep_sif(tmp_path, monkeypatch):
+    ann, lof, fast, lof_sif = resources(tmp_path)
+    monkeypatch.setattr(res, 'LOF_SIF', res.sha(lof_sif))
+    with pytest.raises(ValueError, match='fastvep SIF checksum'):
+        res.build(ann, lof, ['22'], fast, lof_sif)
+    with pytest.raises(ValueError, match='fastvep SIF checksum'):
+        res.build(ann, lof, ['22'], fast, lof_sif, fast_sif_sha256='0' * 64)
+    data = res.build(ann, lof, ['22', 'X', 'Y'], fast, lof_sif, fast_sif_sha256=res.sha(fast))
+    assert data['containers']['fastvep']['sha256'] == res.sha(fast)
+    assert sorted(data['chromosomes']) == ['chr22', 'chrX', 'chrY']
 
 
 def test_changed_resource_fails_before_annotation(tmp_path, monkeypatch):

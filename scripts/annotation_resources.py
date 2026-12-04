@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 import re
 
+# Default validated FastVEP/picker SIF (v1 release image). Rebuilt images (e.g. a newer picker or FastVEP pin)
+# are locked by passing their SHA-256 explicitly (fast_sif_sha256 / --fastvep-sif-sha256); the check stays exact.
 FAST_SIF = '6eb015d6cb41ae10c64d373b508963496f14a2f57f14d3294cfcd5e06d922d8f'
 LOF_SIF = 'a1722375533ad25de58d01635d3cf36667b4ca909149c59404a8deb6491907cd'
 FASTA = 'Homo_sapiens.GRCh38.dna.primary_assembly.fa'
@@ -32,7 +34,7 @@ def identity(path):
                 mtime_ms=after.st_mtime_ns // 1000000, sha256=digest)
 
 
-def build(annotation, loftee, chromosomes, fast_sif, lof_sif):
+def build(annotation, loftee, chromosomes, fast_sif, lof_sif, fast_sif_sha256=None):
     annotation, loftee = Path(annotation).resolve(), Path(loftee).resolve()
     fast_shared = {k: identity(annotation / v) for k, v in {
         'fasta': FASTA, 'fai': FASTA + '.fai',
@@ -61,7 +63,7 @@ def build(annotation, loftee, chromosomes, fast_sif, lof_sif):
             if not (path.is_relative_to(annotation) or path.is_relative_to(loftee)):
                 raise ValueError(f'Resource symlink escapes the read-only roots: {path}')
     containers = {'fastvep': identity(fast_sif), 'loftee': identity(lof_sif)}
-    for name, expected in [('fastvep', FAST_SIF), ('loftee', LOF_SIF)]:
+    for name, expected in [('fastvep', fast_sif_sha256 or FAST_SIF), ('loftee', LOF_SIF)]:
         if containers[name]['sha256'] != expected:
             raise ValueError(f'{name} SIF checksum differs from validated image')
     return dict(schema=1, annotation_root=str(annotation), loftee_root=str(loftee),
@@ -73,8 +75,9 @@ def main():
     for arg in ['annotation', 'loftee', 'fastvep-sif', 'loftee-sif', 'output']:
         p.add_argument('--' + arg, required=True)
     p.add_argument('--chromosomes', required=True, help='Comma-separated resource chromosomes, e.g. chr22,chr21')
+    p.add_argument('--fastvep-sif-sha256', help='Expected SHA-256 of a rebuilt FastVEP SIF (default: the v1 image)')
     a = p.parse_args()
-    data = build(a.annotation, a.loftee, a.chromosomes.split(','), a.fastvep_sif, a.loftee_sif)
+    data = build(a.annotation, a.loftee, a.chromosomes.split(','), a.fastvep_sif, a.loftee_sif, a.fastvep_sif_sha256)
     Path(a.output).write_text(json.dumps(data, indent=2, sort_keys=True) + '\n')
     print(f'Wrote resource lock for {len(data["chromosomes"])} chromosomes; SIF hashes verified.')
 
