@@ -58,7 +58,7 @@ numbered filtering and annotation stages unless stated otherwise.
 
 | Column | Logical type | Definition |
 |---|---|---|
-| `Gene` | string | Ensembl gene ID from the VEP-picked transcript; may include a version in early annotation output. |
+| `Gene` | string | Ensembl gene ID of the picked transcript; may include a version in early annotation output. Picking (fastvep-picker ≥ 0.2.0): VEP's `--pick_allele` order chooses one transcript per gene, then the most severe consequence across genes wins. Picker 0.1.0 picked across all transcripts at once, which could report a neighbouring gene's up/downstream consequence instead of a coding one. |
 | `SYMBOL` | string | Gene symbol associated with the picked transcript. |
 | `Feature` | string | Selected Ensembl transcript ID (present in allele annotation tables, not guaranteed in carrier tables). |
 | `Consequence` | string | Selected VEP/FastVEP consequence term(s), `&`-delimited when multiple apply. |
