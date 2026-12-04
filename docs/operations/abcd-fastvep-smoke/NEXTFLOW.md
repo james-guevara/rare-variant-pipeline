@@ -73,7 +73,8 @@ scientific contents. The SIF pins are checked against the validated images:
 | FastVEP/picker | `6eb015d6cb41ae10c64d373b508963496f14a2f57f14d3294cfcd5e06d922d8f` |
 | LOFTEE | `a1722375533ad25de58d01635d3cf36667b4ca909149c59404a8deb6491907cd` |
 
-The FastVEP source is `cb8113d7bab2db42cb06bb2b2a40c57b60ea2561`; Rust picker
+The FastVEP source is `cb8113d7bab2db42cb06bb2b2a40c57b60ea2561` (images built from
+`main` after 2026-12-04 use `b1b79335`, the incomplete-CDS frameshift HGVSp fix); Rust picker
 source is `1671c5a76c369da50c64320d7dc3c719ac2ab95a` (0.1.0). The original wrapper
 still invokes the same binaries and flags. Its new optional resource-lock argument
 avoids rehashing the shared FASTA in every block; standalone benchmark use retains
