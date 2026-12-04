@@ -131,6 +131,10 @@ cbf5c6bb2f469bbb5e6e7bee1f357f325fca6f24b6246f8ea86d262bd4ff6208  fastvep-picker
 b9fee4e3527371c8ff11b6caaf25de99088f215d20fc063463be737c99a7ca82  loftee/chr22_block12/loftee.tsv
 ```
 
+These hashes are for fastvep-picker 0.1.0 in the pinned SIF above. Picker 0.2.0 (per-gene pick, PR #30) changes the
+picked consequence for some records, so a run with a 0.2.0 image is expected to give a different `picked.tsv` hash;
+compare it record by record against the 0.1.0 output instead.
+
 If either hash differs, stop and inspect aggregate receipts before expanding.
 Do not replace these expected hashes simply to make a check pass.
 

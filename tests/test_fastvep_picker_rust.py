@@ -70,3 +70,21 @@ def test_rust_picker_accepts_streamed_vcf(tmp_path):
         check=True,
     )
     assert output.read_bytes() == oracle.read_bytes()
+
+
+def test_rust_by_gene_output_matches_python_oracle(tmp_path):
+    subprocess.run(
+        ["cargo", "build", "--quiet", "--release", "--manifest-path", str(CRATE)],
+        check=True,
+    )
+    rust_picker = CRATE.parent / "target" / "release" / "fastvep-picker"
+    outputs = {}
+    for name, executable in [("rust", str(rust_picker)), ("python", "unused")]:
+        command = picker_command(executable, tmp_path / f"{name}.tsv")
+        command += ["--by-gene-output", str(tmp_path / f"{name}.by_gene.tsv")]
+        if name == "python":
+            command = ["python3", str(ROOT / "scripts" / "pick_fastvep_consequences.py"), *command[1:]]
+        subprocess.run(command, check=True)
+        outputs[name] = (tmp_path / f"{name}.tsv").read_bytes(), (tmp_path / f"{name}.by_gene.tsv").read_bytes()
+    assert outputs["rust"] == outputs["python"]
+    assert outputs["rust"][1].count(b"\n") == 1 + 5  # header + 5 record x gene rows in the fixture

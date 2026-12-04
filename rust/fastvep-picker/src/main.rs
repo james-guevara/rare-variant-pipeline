@@ -35,6 +35,7 @@ struct Args {
     transcript_priority: PathBuf,
     consequence_ranks: PathBuf,
     output: PathBuf,
+    by_gene_output: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -104,7 +105,7 @@ impl PartialOrd for PickKey {
 }
 
 fn usage() -> &'static str {
-    "Usage: fastvep-picker --fastvep <VCF|-> --transcript-priority <TSV> --consequence-ranks <TSV> --output <TSV>"
+    "Usage: fastvep-picker --fastvep <VCF|-> --transcript-priority <TSV> --consequence-ranks <TSV> --output <TSV> [--by-gene-output <TSV>]"
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -134,6 +135,7 @@ fn parse_args() -> Result<Args, String> {
         transcript_priority: PathBuf::from(take("--transcript-priority")?),
         consequence_ranks: PathBuf::from(take("--consequence-ranks")?),
         output: PathBuf::from(take("--output")?),
+        by_gene_output: values.get("--by-gene-output").map(PathBuf::from),
     })
 }
 
@@ -269,6 +271,34 @@ fn build_key(
     }
 }
 
+/// Per-gene pick: within each gene (first-seen order) the lowest PickKey wins; across genes the lowest
+/// (consequence rank, PickKey) wins. Picking across all transcripts at once let a neighbouring gene's
+/// up/downstream consequence with better APPRIS/TSL hide a coding consequence (POGZ next to PSMB4).
+/// Returns (index of the selected annotation, indexes of the per-gene picks).
+fn pick_record(genes: &[&str], keys: &[PickKey]) -> Option<(usize, Vec<usize>)> {
+    let mut order: Vec<&str> = Vec::new();
+    let mut best: HashMap<&str, usize> = HashMap::new();
+    for (index, gene) in genes.iter().enumerate() {
+        match best.get(gene) {
+            Some(&current) if keys[current] <= keys[index] => {}
+            Some(_) => {
+                best.insert(gene, index);
+            }
+            None => {
+                order.push(gene);
+                best.insert(gene, index);
+            }
+        }
+    }
+    let per_gene: Vec<usize> = order.iter().map(|gene| best[gene]).collect();
+    let selected = *per_gene
+        .iter()
+        .min_by(|&&a, &&b| {
+            (keys[a].consequence_rank, &keys[a]).cmp(&(keys[b].consequence_rank, &keys[b]))
+        })?;
+    Some((selected, per_gene))
+}
+
 fn input_reader(path: &str) -> io::Result<Box<dyn BufRead>> {
     if path == "-" {
         Ok(Box::new(BufReader::with_capacity(1024 * 1024, io::stdin())))
@@ -296,11 +326,20 @@ fn process(args: &Args) -> io::Result<u64> {
     let mut reader = input_reader(&args.fastvep)?;
     let mut writer = BufWriter::with_capacity(1024 * 1024, File::create(&args.output)?);
     writeln!(writer, "{}", OUTPUT_FIELDS.join("\t"))?;
+    let mut by_gene_writer = match &args.by_gene_output {
+        Some(path) => {
+            let mut handle = BufWriter::with_capacity(1024 * 1024, File::create(path)?);
+            writeln!(handle, "{}", OUTPUT_FIELDS.join("\t"))?;
+            Some(handle)
+        }
+        None => None,
+    };
 
     let mut schema: Option<Vec<String>> = None;
     let mut schema_indexes = Vec::new();
     let mut feature_index = 0;
     let mut consequence_index = 0;
+    let mut gene_index = 0;
     let mut line = String::with_capacity(4096);
     let mut records = 0_u64;
     loop {
@@ -331,6 +370,7 @@ fn process(args: &Args) -> io::Result<u64> {
                 .iter()
                 .position(|field| field == "Consequence")
                 .unwrap();
+            gene_index = fields.iter().position(|field| field == "Gene").unwrap();
             schema = Some(fields);
             continue;
         }
@@ -355,40 +395,37 @@ fn process(args: &Args) -> io::Result<u64> {
             .find_map(|value| value.strip_prefix("CSQ="));
         let Some(csq) = csq else { continue };
 
-        let mut selected: Option<Vec<&str>> = None;
-        let mut selected_key: Option<PickKey> = None;
-        for annotation in csq.split(',') {
-            let values: Vec<&str> = annotation.split('|').collect();
-            let key = build_key(
-                &values,
-                feature_index,
-                consequence_index,
-                &priorities,
-                &ranks,
-            );
-            if selected_key.as_ref().is_none_or(|current| key < *current) {
-                selected_key = Some(key);
-                selected = Some(values);
+        let annotations: Vec<Vec<&str>> = csq.split(',').map(|a| a.split('|').collect()).collect();
+        let keys: Vec<PickKey> = annotations
+            .iter()
+            .map(|values| build_key(values, feature_index, consequence_index, &priorities, &ranks))
+            .collect();
+        let genes: Vec<&str> = annotations
+            .iter()
+            .map(|values| values.get(gene_index).copied().unwrap_or_default())
+            .collect();
+        let Some((selected, per_gene)) = pick_record(&genes, &keys) else { continue };
+        write_row(&mut writer, &columns, &annotations[selected], &schema_indexes)?;
+        if let Some(handle) = by_gene_writer.as_mut() {
+            for index in per_gene {
+                write_row(handle, &columns, &annotations[index], &schema_indexes)?;
             }
         }
-        let Some(selected) = selected else { continue };
-        write!(
-            writer,
-            "{}\t{}\t{}\t{}\t{}",
-            columns[2], columns[0], columns[1], columns[3], columns[4]
-        )?;
-        for index in &schema_indexes {
-            write!(
-                writer,
-                "\t{}",
-                selected.get(*index).copied().unwrap_or_default()
-            )?;
-        }
-        writeln!(writer)?;
         records += 1;
     }
     writer.flush()?;
+    if let Some(mut handle) = by_gene_writer {
+        handle.flush()?;
+    }
     Ok(records)
+}
+
+fn write_row<W: Write>(writer: &mut W, columns: &[&str], selected: &[&str], schema_indexes: &[usize]) -> io::Result<()> {
+    write!(writer, "{}\t{}\t{}\t{}\t{}", columns[2], columns[0], columns[1], columns[3], columns[4])?;
+    for index in schema_indexes {
+        write!(writer, "\t{}", selected.get(*index).copied().unwrap_or_default())?;
+    }
+    writeln!(writer)
 }
 
 fn main() {
@@ -435,5 +472,44 @@ mod tests {
             build_key(&mane, 1, 0, &priorities, &ranks)
                 < build_key(&other, 1, 0, &priorities, &ranks)
         );
+    }
+
+    fn key(mane: i64, appris: i64, rank: i64) -> PickKey {
+        PickKey {
+            no_mane_select: enabled(mane),
+            no_mane_plus_clinical: 1,
+            no_canonical: enabled(mane),
+            appris,
+            tsl: 1,
+            non_protein_coding: 0,
+            no_ccds: 0,
+            consequence_rank: rank,
+            length: 0,
+            ensembl: 1,
+            refseq: 1,
+        }
+    }
+
+    #[test]
+    fn coding_gene_beats_neighbour_downstream_with_better_appris() {
+        // POGZ (missense, APPRIS 3) vs PSMB4 (downstream, APPRIS 1), both MANE
+        let keys = vec![key(1, 1, 25), key(1, 3, 11)];
+        let (selected, per_gene) = pick_record(&["PSMB4", "POGZ"], &keys).unwrap();
+        assert_eq!(selected, 1);
+        assert_eq!(per_gene, vec![0, 1]);
+    }
+
+    #[test]
+    fn mane_choice_kept_within_a_gene() {
+        let keys = vec![key(1, 1, 21), key(0, 100, 11)];
+        let (selected, per_gene) = pick_record(&["G", "G"], &keys).unwrap();
+        assert_eq!(selected, 0);
+        assert_eq!(per_gene, vec![0]);
+    }
+
+    #[test]
+    fn equal_severity_tie_broken_by_priority() {
+        let keys = vec![key(0, 100, 11), key(1, 100, 11)];
+        assert_eq!(pick_record(&["B", "A"], &keys).unwrap().0, 1);
     }
 }

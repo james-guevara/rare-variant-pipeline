@@ -3,3 +3,5 @@
 #CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO
 22	100	r1	A	G	.	PASS	CSQ=G|stop_gained|HIGH|GENE1|ENSG1|Transcript|ENST_OTHER|protein_coding|1/2||1|1||||YES|1|P1|CCDS1,G|missense_variant|MODERATE|GENE1|ENSG1|Transcript|ENST_MANE.2|protein_coding|1/2||1|1||NM_1.1||||P1|
 22	200	r2	C	T	.	PASS	CSQ=T|synonymous_variant|LOW|GENE2|ENSG2|Transcript|ENST_SHORT|protein_coding|2/2||2|2||||||||,T|synonymous_variant|LOW|GENE2|ENSG2|Transcript|ENST_LONG|protein_coding|2/2||2|2||||||||
+22	300	r3	G	T	.	PASS	CSQ=T|downstream_gene_variant|MODIFIER|GENE4|ENSG4|Transcript|ENST_G4|protein_coding|||||||NM_4.1||YES|1|P1|CCDS4,T|missense_variant|MODERATE|GENE3|ENSG3|Transcript|ENST_G3|protein_coding|19/19||3000|1000||NM_3.1||YES|1|P3|CCDS3
+22	400	r4	A	C	.	PASS	CSQ=C|intron_variant|MODIFIER|GENE5|ENSG5|Transcript|ENST_G5|protein_coding||3/9|||||NM_5.1||YES|1|P1|CCDS5,C|missense_variant|MODERATE|GENE5|ENSG5|Transcript|ENST_G5ALT|protein_coding|4/4||300|100||||||5||
