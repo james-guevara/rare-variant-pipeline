@@ -1,7 +1,9 @@
 FROM public.ecr.aws/docker/library/rust:1.89-bookworm AS fastvep-builder
 
 ARG FASTVEP_REPOSITORY=https://github.com/james-guevara/fastVEP.git
-ARG FASTVEP_COMMIT=cb8113d7bab2db42cb06bb2b2a40c57b60ea2561
+# b1b7933 = cb8113d + phase-aware frameshift HGVSp for incomplete-CDS transcripts (fastVEP PR #1).
+# cb8113d panicked on SPARK WGS 2026_08 chr11; see docs/operations/zarr/SPARK_AUTOSOMES_20261010.md.
+ARG FASTVEP_COMMIT=b1b79335af455a4f300c9bd6fa68274f2bfb94ae
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates git \
     && rm -rf /var/lib/apt/lists/* \
