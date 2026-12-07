@@ -197,7 +197,7 @@ def test_multiallelic_projection_frequencies_and_source_provenance(tmp_path):
 def test_sex_count_does_not_hide_other_alt_heterozygosity():
     meta=[{'#IID':'s','participant_id':'p','frequency_representative':'1','unrelated':'1','SEX':'1'}]
     counter=ZarrFrequencyCounter(meta,'X',['s'],'grch38_x_only_par')
-    record=SimpleNamespace(pos=5000000,source_gt=np.array([[2,3]]),samples={'s':{'GT':(0,0)}})
+    record=SimpleNamespace(pos=5000000,source_gt=np.array([[2,3]]),gt=np.array([[0,0]]),samples={'s':{'GT':(0,0)}})
     values,audit=counter.count(record,'sequence')
     assert values['unrelated_an']==0
     assert audit['unrelated']['excluded_haploid_heterozygous']==1
@@ -281,3 +281,57 @@ def test_quality_reads_are_bounded_to_carriers_and_sample_chunks(tmp_path,monkey
         rec=next(source.records({('22',10,'A','G'):[]}))[1]
         assert list(source.calls(rec))
     assert reads
+
+
+def scalar_sex_reference(counter,record,allele_class):
+    """The pre-vectorization per-sample X/Y path, kept verbatim as the parity reference."""
+    from carrier_frequencies import frequency_region,expected_ploidy
+    region=frequency_region(counter.chromosome,record.pos)
+    calls={}
+    for sample,_,sex in counter.samples:
+        call=dict(record.samples[sample])
+        raw=record.source_gt[counter.sample_lookup[sample]]
+        expected,_=expected_ploidy(region,sex)
+        if expected==1 and np.all(raw>=0) and len(set(raw.tolist()))>1:
+            call['GT']=(0,1)
+        calls[sample]=call
+    return FrequencyCounter.count(counter,SimpleNamespace(pos=record.pos,samples=calls),allele_class)
+
+
+@pytest.mark.parametrize('chromosome,positions,width',[
+    ('X',[60000,2781479,2781480,5000000,155701383,156030895,156030896],2),
+    ('Y',[2781480,10000000,56887902],2),
+    ('X',[60000,5000000],3),
+])
+def test_sex_vector_counts_match_scalar_randomized(chromosome,positions,width):
+    rng=np.random.default_rng(7);n=240;samples=['s'+str(i) for i in range(n)]
+    sexes=['1','2','0','','9']
+    meta=[{'#IID':s,'SEX':sexes[i%5] if i%7 else '1','participant_id':s,
+           'frequency_representative':'0' if i%13==0 else '1','unrelated':str(int(i%3!=0))} for i,s in enumerate(samples)]
+    vec=ZarrFrequencyCounter(meta,chromosome,samples,'grch38_x_only_par')
+    ref=ZarrFrequencyCounter(meta,chromosome,samples,'grch38_x_only_par')
+    for trial in range(60):
+        n_alleles=int(rng.integers(2,5));alt_index=int(rng.integers(1,n_alleles))
+        source=rng.choice([-1,*range(n_alleles)],size=(n,width),p=None).astype(np.int8)
+        # Trailing padding: some haploid-encoded and fully padded calls; homozygous rows.
+        source[rng.random(n)<0.25,width-1]=-2
+        source[rng.random(n)<0.05,:]=-2
+        hom=rng.random(n)<0.3;source[hom]=source[hom,:1]
+        if width==3:source[rng.random(n)<0.2,1:]=-2
+        projected=np.where(source<0,source,(source==alt_index).astype(source.dtype))
+        calls={s:{'GT':tuple(None if x==-1 else int(x) for x in row if x!=-2),'GQ':30} for s,row in zip(samples,projected)}
+        record=SimpleNamespace(pos=positions[trial%len(positions)],gt=projected,source_gt=source,samples=calls)
+        kind='spanning_deletion' if trial%4==0 else 'sequence'
+        a=scalar_sex_reference(ref,record,kind);b=vec.count(record,kind)
+        assert a==b
+        assert list(a[0])==list(b[0])  # same result key order
+        assert {g:dict(c) for g,c in a[1].items()}=={g:dict(c) for g,c in b[1].items()}
+    assert ref.receipt()==vec.receipt()
+
+
+def test_sex_vector_rejects_y_par():
+    from extract_exact_carriers import ValidationError
+    meta=[{'#IID':'s','participant_id':'s','frequency_representative':'1','unrelated':'1','SEX':'1'}]
+    counter=ZarrFrequencyCounter(meta,'Y',['s'],'grch38_x_only_par')
+    record=SimpleNamespace(pos=10001,gt=np.array([[1,-2]]),source_gt=np.array([[1,-2]]),samples={})
+    with pytest.raises(ValidationError):counter.count(record,'sequence')
